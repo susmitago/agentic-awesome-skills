@@ -30,7 +30,7 @@ def safe_user_path(path_value, base_dir="."):
     return resolved_path
 import yaml
 from _project_paths import find_repo_root
-from _yaml_loader import safe_load
+from _yaml_loader import normalize_yaml_value, safe_load
 
 # Ensure UTF-8 output for Windows compatibility
 if sys.platform == 'win32':
@@ -39,16 +39,30 @@ if sys.platform == 'win32':
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 
 
+# The closing delimiter is a line of its own: "---" also occurs inside values.
+FRONTMATTER = re.compile(r'\A---[ \t]*\n(.*?)\n---[ \t]*(?=\n|\Z)', re.DOTALL)
+
+
+def is_valid_date(date_str):
+    """Accept only real calendar dates written as YYYY-MM-DD."""
+    try:
+        return datetime.strptime(date_str, '%Y-%m-%d').strftime('%Y-%m-%d') == date_str
+    except ValueError:
+        return False
+
+
 def parse_frontmatter(content):
-    """Parse frontmatter from SKILL.md content using PyYAML."""
-    fm_match = re.search(r'^---\s*\n(.*?)\n---', content, re.DOTALL)
+    """Return the frontmatter mapping of SKILL.md content and the body after it."""
+    fm_match = FRONTMATTER.match(content)
     if not fm_match:
         return None, content
     
     fm_text = fm_match.group(1)
     try:
         metadata = safe_load(fm_text) or {}
-        return metadata, content
+        if not isinstance(metadata, dict):
+            return None, content
+        return metadata, content[fm_match.end():]
     except yaml.YAMLError as e:
         print(f"⚠️ YAML parsing error: {e}")
         return None, content
@@ -77,7 +91,7 @@ def update_skill_frontmatter(skill_path, metadata):
         with safe_user_path(skill_path).open('r', encoding='utf-8') as f:
             content = f.read()
         
-        old_metadata, body_content = parse_frontmatter(content)
+        old_metadata, body = parse_frontmatter(content)
         if old_metadata is None:
             print(f"❌ {skill_path}: Could not parse frontmatter")
             return False
@@ -87,15 +101,6 @@ def update_skill_frontmatter(skill_path, metadata):
         
         # Reconstruct content
         new_frontmatter = reconstruct_frontmatter(old_metadata)
-        
-        # Find where the frontmatter ends in the original content
-        fm_end = content.find('---', 3)  # Skip first ---
-        if fm_end == -1:
-            print(f"❌ {skill_path}: Could not locate frontmatter boundary")
-            return False
-        
-        body_start = fm_end + 3
-        body = content[body_start:]
         
         new_content = new_frontmatter + body
         
@@ -129,7 +134,8 @@ def list_skills():
                 if metadata is None:
                     continue
                 
-                date_added = metadata.get('date_added', 'N/A')
+                # YAML reads an unquoted date as a date and a quoted one as text.
+                date_added = str(normalize_yaml_value(metadata.get('date_added', 'N/A')))
                 
                 if date_added == 'N/A':
                     skills_without_dates.append(skill_name)
@@ -169,8 +175,8 @@ def add_missing_dates(date_str=None):
         date_str = datetime.now().strftime('%Y-%m-%d')
     
     # Validate date format
-    if not re.match(r'^\d{4}-\d{2}-\d{2}$', date_str):
-        print(f"❌ Invalid date format: {date_str}. Use YYYY-MM-DD.")
+    if not is_valid_date(date_str):
+        print(f"❌ Invalid date: {date_str}. Use YYYY-MM-DD.")
         return False
     
     skills_dir = os.path.join(find_repo_root(__file__), 'skills')
@@ -213,8 +219,8 @@ def add_all_dates(date_str=None):
         date_str = datetime.now().strftime('%Y-%m-%d')
     
     # Validate date format
-    if not re.match(r'^\d{4}-\d{2}-\d{2}$', date_str):
-        print(f"❌ Invalid date format: {date_str}. Use YYYY-MM-DD.")
+    if not is_valid_date(date_str):
+        print(f"❌ Invalid date: {date_str}. Use YYYY-MM-DD.")
         return False
     
     skills_dir = os.path.join(find_repo_root(__file__), 'skills')
@@ -242,8 +248,8 @@ def add_all_dates(date_str=None):
 def update_skill_date(skill_name, date_str):
     """Update a specific skill's date_added."""
     # Validate date format
-    if not re.match(r'^\d{4}-\d{2}-\d{2}$', date_str):
-        print(f"❌ Invalid date format: {date_str}. Use YYYY-MM-DD.")
+    if not is_valid_date(date_str):
+        print(f"❌ Invalid date: {date_str}. Use YYYY-MM-DD.")
         return False
     
     skills_dir = os.path.join(find_repo_root(__file__), 'skills')
